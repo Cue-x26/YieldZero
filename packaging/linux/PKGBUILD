@@ -1,0 +1,39 @@
+# Maintainer: YieldZero
+pkgname=yieldzero-desktop
+pkgver=0.6.0
+pkgrel=1
+pkgdesc="Local-first AMOLED productivity suite (Eisenhower 2x2 Matrix, Timers, Calendar, Habits)"
+arch=('x86_64')
+license=('Proprietary')
+depends=('pipewire' 'pipewire-pulse' 'libpulse')
+optdepends=(
+    'libnotify: Desktop DBus notification integration'
+    'gnome-shell-extension-appindicator: Status notifier support'
+)
+provides=('yieldzero')
+conflicts=('yieldzero')
+
+package() {
+    cd "${startdir}"
+    local release_archive="../../release-builds/linux/YieldZero-Linux-x86_64.tar.gz"
+
+    # 1. Install Desktop Entry
+    install -Dm644 "yieldzero.desktop" "${pkgdir}/usr/share/applications/yieldzero.desktop"
+
+    # 2. Install High-Resolution Icons
+    install -Dm644 "yieldzero.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/yieldzero.svg"
+    install -Dm644 "yieldzero.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/yieldzero.png"
+
+    # 3. Install Self-Contained Application Image
+    install -d "${pkgdir}/usr/lib/yieldzero"
+    if [ -f "$release_archive" ]; then
+        tar -xzf "$release_archive" -C "${pkgdir}/usr/lib/yieldzero" --strip-components=1
+    fi
+
+    install -d "${pkgdir}/usr/bin"
+    cat << 'EOF' > "${pkgdir}/usr/bin/yieldzero"
+#!/bin/bash
+exec /usr/lib/yieldzero/bin/yieldzero "$@"
+EOF
+    chmod 755 "${pkgdir}/usr/bin/yieldzero"
+}

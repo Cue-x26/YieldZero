@@ -1,0 +1,33 @@
+[Desktop Entry]
+Name=YieldZero
+GenericName=Eisenhower Matrix & Time Manager
+Comment=Local-first minimal productivity instrument with Eisenhower Matrix, Timers, and Habits
+Exec=/usr/bin/yieldzero %U
+Icon=yieldzero
+Terminal=false
+Type=Application
+Categories=Utility;Office;Clock;
+StartupNotify=true
+StartupWMClass=com-yieldzero-prototype-gatea-MainKt
+Keywords=productivity;eisenhower;matrix;pomodoro;timer;stopwatch;habits;
+Actions=NewTask;Calendar;Timer;Stopwatch;Habits;
+
+[Desktop Action NewTask]
+Name=Quick Add Task (Ctrl+N)
+Exec=/usr/bin/yieldzero --action=quick-add
+
+[Desktop Action Calendar]
+Name=Calendar (Ctrl+3)
+Exec=/usr/bin/yieldzero --action=calendar
+
+[Desktop Action Timer]
+Name=Countdown & Pomodoro (Ctrl+4)
+Exec=/usr/bin/yieldzero --action=timer
+
+[Desktop Action Stopwatch]
+Name=Stopwatch (Ctrl+5)
+Exec=/usr/bin/yieldzero --action=stopwatch
+
+[Desktop Action Habits]
+Name=Habits Tracker (Ctrl+6)
+Exec=/usr/bin/yieldzero --action=habits

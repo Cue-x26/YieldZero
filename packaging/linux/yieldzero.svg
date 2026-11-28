@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="256" height="256">
+    <!-- Pure AMOLED Black Background -->
+    <rect width="108" height="108" rx="22" fill="#000000" />
+    <!-- Outer Focus Circle (Charcoal Border) -->
+    <circle cx="54" cy="54" r="40" fill="none" stroke="#1A1A1A" stroke-width="2" />
+    <!-- Inner Focus Circle (Restrained Blue Accent) -->
+    <circle cx="54" cy="54" r="28" fill="none" stroke="#4F83F5" stroke-width="3.5" stroke-linecap="round" />
+    <!-- Stylized Zero Core Center Dot -->
+    <circle cx="54" cy="54" r="7" fill="#4F83F5" />
+</svg>

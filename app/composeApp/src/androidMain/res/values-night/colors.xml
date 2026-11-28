@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="notif_text_primary">#FFFFFF</color>
+    <color name="notif_text_secondary">#D0D3DC</color>
+    <color name="notif_text_overtime">#F06A65</color>
+    <color name="notif_progress_track_bg">#2BFFFFFF</color>
+</resources>

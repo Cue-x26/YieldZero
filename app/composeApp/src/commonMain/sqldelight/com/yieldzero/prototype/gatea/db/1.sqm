@@ -1,0 +1,39 @@
+-- Migration 1.sqm: Upgrade from Milestone 5 baseline to Milestone 6
+-- Preserves 100% of existing tasks, habits, attachments, and paired devices.
+
+CREATE TABLE IF NOT EXISTS sync_entity_field_hlc (
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    field_name TEXT NOT NULL,
+    hlc TEXT NOT NULL,
+    epoch TEXT NOT NULL,
+    PRIMARY KEY (entity_type, entity_id, field_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_field_hlc_lookup ON sync_entity_field_hlc(entity_type, entity_id);
+
+CREATE TABLE IF NOT EXISTS sync_change_journal (
+    change_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    hlc TEXT NOT NULL,
+    epoch TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK (operation IN ('UPSERT', 'FIELD_UPDATE', 'DELETE')),
+    field_name TEXT DEFAULT NULL,
+    payload_json TEXT DEFAULT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_change_journal_hlc ON sync_change_journal(hlc);
+CREATE INDEX IF NOT EXISTS idx_change_journal_entity ON sync_change_journal(entity_type, entity_id);
+
+CREATE TABLE IF NOT EXISTS sync_tombstones (
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    deleted_hlc TEXT NOT NULL,
+    deleted_at INTEGER NOT NULL,
+    can_purge INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (entity_type, entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tombstones_hlc ON sync_tombstones(deleted_hlc);

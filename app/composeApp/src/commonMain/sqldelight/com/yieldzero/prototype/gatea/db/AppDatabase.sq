@@ -1,0 +1,698 @@
+-- YieldZero Core Storage Schema
+-- SQLDelight 2.x SQLite Dialect
+
+-- ============================================================================
+-- 1. RECURRING SERIES (Must precede tasks due to FK reference)
+-- ============================================================================
+CREATE TABLE recurring_series (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    quadrant TEXT NOT NULL CHECK (quadrant IN ('Q1', 'Q2', 'Q3', 'Q4')),
+    deadline_time TEXT DEFAULT NULL,
+    interval_value INTEGER NOT NULL DEFAULT 1,
+    interval_unit TEXT NOT NULL CHECK (interval_unit IN ('DAYS', 'WEEKS', 'MONTHS', 'YEARS')),
+    start_date TEXT NOT NULL,              -- 'YYYY-MM-DD'
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER DEFAULT NULL
+);
+
+selectAllActiveSeries:
+SELECT * FROM recurring_series WHERE is_deleted = 0;
+
+selectAllSeriesIncludingDeleted:
+SELECT * FROM recurring_series ORDER BY created_at ASC;
+
+selectSeriesById:
+SELECT * FROM recurring_series WHERE id = :id;
+
+insertSeries:
+INSERT OR REPLACE INTO recurring_series (
+    id, title, description, quadrant, deadline_time, interval_value, interval_unit, start_date, created_at, updated_at, is_deleted, deleted_at
+) VALUES (
+    :id, :title, :description, :quadrant, :deadlineTime, :intervalValue, :intervalUnit, :startDate, :createdAt, :updatedAt, :isDeleted, :deletedAt
+);
+
+softDeleteRecurringSeries:
+UPDATE recurring_series SET
+    is_deleted = 1,
+    deleted_at = :deletedAt,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+
+-- ============================================================================
+-- 2. TASKS
+-- ============================================================================
+CREATE TABLE tasks (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    quadrant TEXT NOT NULL CHECK (quadrant IN ('Q1', 'Q2', 'Q3', 'Q4')),
+    deadline_date TEXT DEFAULT NULL,       -- ISO-8601 'YYYY-MM-DD' or friendly string
+    deadline_time TEXT DEFAULT NULL,       -- ISO-8601 'HH:MM:SS'
+    is_completed INTEGER NOT NULL DEFAULT 0, -- 0=pending, 1=completed
+    completed_at INTEGER DEFAULT NULL,     -- Epoch milliseconds UTC
+    created_at INTEGER NOT NULL,           -- Epoch milliseconds UTC
+    updated_at INTEGER NOT NULL,           -- Epoch milliseconds UTC
+    recurrence_id TEXT DEFAULT NULL REFERENCES recurring_series(id) ON DELETE CASCADE,
+    occurrence_date TEXT DEFAULT NULL,     -- 'YYYY-MM-DD' if instantiated from recurring series
+    is_deleted INTEGER NOT NULL DEFAULT 0, -- 0=active, 1=tombstoned
+    deleted_at INTEGER DEFAULT NULL
+);
+
+CREATE INDEX idx_tasks_quadrant_order ON tasks(quadrant, created_at DESC) WHERE is_deleted = 0;
+CREATE INDEX idx_tasks_active_created ON tasks(created_at DESC) WHERE is_deleted = 0;
+CREATE INDEX idx_tasks_deadline ON tasks(deadline_date) WHERE is_deleted = 0 AND is_completed = 0;
+CREATE INDEX idx_tasks_recurrence ON tasks(recurrence_id, occurrence_date);
+
+selectAllActiveTasks:
+SELECT * FROM tasks
+WHERE is_deleted = 0
+ORDER BY is_completed ASC, created_at DESC, id ASC;
+
+selectActiveTasksByQuadrant:
+SELECT * FROM tasks
+WHERE quadrant = :quadrant AND is_deleted = 0
+ORDER BY is_completed ASC, created_at DESC, id ASC;
+
+selectPendingTasksByDeadline:
+SELECT * FROM tasks
+WHERE deadline_date = :deadlineDate AND is_deleted = 0 AND is_completed = 0
+ORDER BY deadline_time ASC, created_at DESC;
+
+selectTaskById:
+SELECT * FROM tasks WHERE id = :id;
+
+selectAllTasksIncludingDeleted:
+SELECT * FROM tasks ORDER BY created_at ASC;
+
+countActiveTasks:
+SELECT COUNT(*) FROM tasks WHERE is_deleted = 0;
+
+insertTask:
+INSERT OR REPLACE INTO tasks (
+    id, title, description, quadrant, deadline_date, deadline_time,
+    is_completed, completed_at, created_at, updated_at, recurrence_id, occurrence_date, is_deleted, deleted_at
+) VALUES (
+    :id, :title, :description, :quadrant, :deadlineDate, :deadlineTime,
+    :isCompleted, :completedAt, :createdAt, :updatedAt, :recurrenceId, :occurrenceDate, :isDeleted, :deletedAt
+);
+
+updateTaskFields:
+UPDATE tasks SET
+    title = :title,
+    description = :description,
+    quadrant = :quadrant,
+    deadline_date = :deadlineDate,
+    deadline_time = :deadlineTime,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+updateTaskRecurrence:
+UPDATE tasks SET
+    recurrence_id = :recurrenceId,
+    occurrence_date = :occurrenceDate,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+setTaskCompletion:
+UPDATE tasks SET
+    is_completed = :isCompleted,
+    completed_at = :completedAt,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+softDeleteTask:
+UPDATE tasks SET
+    is_deleted = 1,
+    deleted_at = :deletedAt,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+restoreTask:
+UPDATE tasks SET
+    is_deleted = 0,
+    deleted_at = NULL,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+hardDeleteTask:
+DELETE FROM tasks WHERE id = :id;
+
+deleteAllTasks:
+DELETE FROM tasks;
+
+
+-- ============================================================================
+-- 3. SUBTASKS / CHECKLIST ITEMS
+-- ============================================================================
+CREATE TABLE subtasks (
+    id TEXT NOT NULL PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    is_completed INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER DEFAULT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER DEFAULT NULL
+);
+
+CREATE INDEX idx_subtasks_task_id ON subtasks(task_id, sort_order ASC) WHERE is_deleted = 0;
+
+selectActiveSubtasksForTask:
+SELECT * FROM subtasks
+WHERE task_id = :taskId AND is_deleted = 0
+ORDER BY sort_order ASC;
+
+selectAllActiveSubtasks:
+SELECT * FROM subtasks
+WHERE is_deleted = 0
+ORDER BY task_id, sort_order ASC;
+
+selectSubtaskById:
+SELECT * FROM subtasks WHERE id = :id;
+
+selectAllSubtasksIncludingDeleted:
+SELECT * FROM subtasks ORDER BY task_id, sort_order ASC;
+
+insertSubtask:
+INSERT OR REPLACE INTO subtasks (
+    id, task_id, title, is_completed, completed_at, sort_order, created_at, updated_at, is_deleted, deleted_at
+) VALUES (
+    :id, :taskId, :title, :isCompleted, :completedAt, :sortOrder, :createdAt, :updatedAt, :isDeleted, :deletedAt
+);
+
+setSubtaskCompletion:
+UPDATE subtasks SET
+    is_completed = :isCompleted,
+    completed_at = :completedAt,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+softDeleteSubtask:
+UPDATE subtasks SET
+    is_deleted = 1,
+    deleted_at = :deletedAt,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+deleteSubtasksForTask:
+UPDATE subtasks SET
+    is_deleted = 1,
+    deleted_at = :deletedAt,
+    updated_at = :updatedAt
+WHERE task_id = :taskId;
+
+hardDeleteSubtask:
+DELETE FROM subtasks WHERE id = :id;
+
+
+-- ============================================================================
+-- 4. PARENT TASK COMPLETION SNAPSHOT
+-- ============================================================================
+CREATE TABLE subtask_completion_snapshots (
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    subtask_id TEXT NOT NULL REFERENCES subtasks(id) ON DELETE CASCADE,
+    was_completed INTEGER NOT NULL DEFAULT 0,
+    snapshot_timestamp INTEGER NOT NULL,
+    snapshot_hlc TEXT NOT NULL,
+    PRIMARY KEY (task_id, subtask_id)
+);
+
+selectSnapshotForTask:
+SELECT * FROM subtask_completion_snapshots WHERE task_id = :taskId;
+
+selectAllSnapshots:
+SELECT * FROM subtask_completion_snapshots;
+
+insertSnapshotEntry:
+INSERT OR REPLACE INTO subtask_completion_snapshots (task_id, subtask_id, was_completed, snapshot_timestamp, snapshot_hlc)
+VALUES (:taskId, :subtaskId, :wasCompleted, :snapshotTimestamp, :snapshotHlc);
+
+clearSnapshotForTask:
+DELETE FROM subtask_completion_snapshots WHERE task_id = :taskId;
+
+
+-- ============================================================================
+-- 5. RECURRING OCCURRENCES
+-- ============================================================================
+CREATE TABLE recurring_occurrences (
+    series_id TEXT NOT NULL REFERENCES recurring_series(id) ON DELETE CASCADE,
+    occurrence_date TEXT NOT NULL,         -- 'YYYY-MM-DD'
+    is_completed INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER DEFAULT NULL,
+    is_skipped INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    hlc TEXT NOT NULL,
+    PRIMARY KEY (series_id, occurrence_date)
+);
+
+selectOccurrence:
+SELECT * FROM recurring_occurrences WHERE series_id = :seriesId AND occurrence_date = :occurrenceDate;
+
+selectAllOccurrences:
+SELECT * FROM recurring_occurrences;
+
+upsertOccurrence:
+INSERT OR REPLACE INTO recurring_occurrences (
+    series_id, occurrence_date, is_completed, completed_at, is_skipped, updated_at, hlc
+) VALUES (
+    :seriesId, :occurrenceDate, :isCompleted, :completedAt, :isSkipped, :updatedAt, :hlc
+);
+
+
+-- ============================================================================
+-- 6. HABITS & COMPLETIONS
+-- ============================================================================
+CREATE TABLE habits (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    schedule_mask INTEGER NOT NULL DEFAULT 127, -- Mon=1, Tue=2, Wed=4, Thu=8, Fri=16, Sat=32, Sun=64 (127=all days)
+    reminder_time TEXT DEFAULT NULL,            -- 'HH:MM:SS'
+    reminder_enabled INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER DEFAULT NULL
+);
+
+CREATE TABLE habit_completions (
+    id TEXT NOT NULL PRIMARY KEY,
+    habit_id TEXT NOT NULL REFERENCES habits(id),
+    completion_date TEXT NOT NULL,               -- 'YYYY-MM-DD'
+    completed_at INTEGER NOT NULL,               -- Epoch ms
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER DEFAULT NULL,
+    UNIQUE (habit_id, completion_date)
+);
+
+CREATE INDEX idx_habit_completions_date ON habit_completions(completion_date) WHERE is_deleted = 0;
+CREATE INDEX idx_habit_completions_habit ON habit_completions(habit_id, completion_date) WHERE is_deleted = 0;
+
+selectActiveHabits:
+SELECT * FROM habits
+WHERE is_deleted = 0
+ORDER BY created_at ASC;
+
+selectAllHabitsIncludingDeleted:
+SELECT * FROM habits;
+
+selectHabitById:
+SELECT * FROM habits WHERE id = :id;
+
+countActiveHabits:
+SELECT COUNT(*) FROM habits WHERE is_deleted = 0;
+
+insertHabit:
+INSERT OR REPLACE INTO habits (
+    id, title, schedule_mask, reminder_time, reminder_enabled, created_at, updated_at, is_deleted, deleted_at
+) VALUES (
+    :id, :title, :scheduleMask, :reminderTime, :reminderEnabled, :createdAt, :updatedAt, :isDeleted, :deletedAt
+);
+
+updateHabit:
+UPDATE habits SET
+    title = :title,
+    schedule_mask = :scheduleMask,
+    reminder_time = :reminderTime,
+    reminder_enabled = :reminderEnabled,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+softDeleteHabit:
+UPDATE habits SET
+    is_deleted = 1,
+    deleted_at = :deletedAt,
+    updated_at = :updatedAt,
+    reminder_enabled = 0
+WHERE id = :id;
+
+selectGlobalHeatmapCounts:
+SELECT completion_date, COUNT(*) AS completion_count
+FROM habit_completions
+WHERE is_deleted = 0
+GROUP BY completion_date
+ORDER BY completion_date ASC;
+
+selectHabitCompletions:
+SELECT * FROM habit_completions
+WHERE habit_id = :habitId AND is_deleted = 0
+ORDER BY completion_date ASC;
+
+selectAllActiveHabitCompletions:
+SELECT * FROM habit_completions
+WHERE is_deleted = 0
+ORDER BY habit_id ASC, completion_date ASC;
+
+selectAllHabitCompletionsIncludingDeleted:
+SELECT * FROM habit_completions;
+
+selectCompletionsForDate:
+SELECT * FROM habit_completions
+WHERE completion_date = :completionDate AND is_deleted = 0;
+
+selectHabitCompletionById:
+SELECT * FROM habit_completions WHERE id = :id;
+
+upsertHabitCompletion:
+INSERT OR REPLACE INTO habit_completions (
+    id, habit_id, completion_date, completed_at, created_at, updated_at, is_deleted, deleted_at
+) VALUES (
+    :id, :habitId, :completionDate, :completedAt, :createdAt, :updatedAt, :isDeleted, :deletedAt
+);
+
+
+-- ============================================================================
+-- 7. CALENDAR DAY ENTRIES (HOLIDAYS & MOOD EMOJIS)
+-- ============================================================================
+CREATE TABLE calendar_day_entries (
+    date TEXT NOT NULL PRIMARY KEY, -- 'YYYY-MM-DD'
+    is_holiday INTEGER NOT NULL DEFAULT 0,
+    mood_emoji TEXT DEFAULT NULL,   -- Single UTF-8 grapheme cluster
+    updated_at INTEGER NOT NULL
+);
+
+selectCalendarEntryForDate:
+SELECT * FROM calendar_day_entries WHERE date = :date;
+
+selectAllCalendarEntries:
+SELECT * FROM calendar_day_entries;
+
+selectCalendarEntriesForMonth:
+SELECT * FROM calendar_day_entries
+WHERE date >= :startDate AND date <= :endDate;
+
+upsertCalendarEntry:
+INSERT OR REPLACE INTO calendar_day_entries (date, is_holiday, mood_emoji, updated_at)
+VALUES (:date, :isHoliday, :moodEmoji, :updatedAt);
+
+deleteCalendarEntry:
+DELETE FROM calendar_day_entries WHERE date = :date;
+
+
+-- ============================================================================
+-- 8. ATTACHMENTS (IMAGE ONLY)
+-- ============================================================================
+CREATE TABLE attachments (
+    id TEXT NOT NULL PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    mime_type TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER DEFAULT NULL
+);
+
+CREATE INDEX idx_attachments_task ON attachments(task_id) WHERE is_deleted = 0;
+CREATE INDEX idx_attachments_hash ON attachments(content_hash);
+
+selectAllActiveAttachments:
+SELECT * FROM attachments WHERE is_deleted = 0;
+
+selectAllAttachmentsIncludingDeleted:
+SELECT * FROM attachments;
+
+selectActiveAttachmentsForTask:
+SELECT * FROM attachments WHERE task_id = :taskId AND is_deleted = 0;
+
+selectAttachmentById:
+SELECT * FROM attachments WHERE id = :id;
+
+selectAttachmentByHash:
+SELECT * FROM attachments WHERE content_hash = :contentHash AND is_deleted = 0 LIMIT 1;
+
+insertAttachment:
+INSERT OR REPLACE INTO attachments (
+    id, task_id, file_name, content_hash, byte_size, mime_type, created_at, updated_at, is_deleted, deleted_at
+) VALUES (
+    :id, :taskId, :fileName, :contentHash, :byteSize, :mimeType, :createdAt, :updatedAt, :isDeleted, :deletedAt
+);
+
+softDeleteAttachment:
+UPDATE attachments SET
+    is_deleted = 1,
+    deleted_at = :deletedAt,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+
+-- ============================================================================
+-- 9. TIMER PRESETS
+-- ============================================================================
+CREATE TABLE timer_presets (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    duration_seconds INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER DEFAULT NULL
+);
+
+selectAllActivePresets:
+SELECT * FROM timer_presets WHERE is_deleted = 0 ORDER BY created_at ASC;
+
+selectAllPresetsIncludingDeleted:
+SELECT * FROM timer_presets;
+
+selectPresetById:
+SELECT * FROM timer_presets WHERE id = :id;
+
+insertPreset:
+INSERT OR REPLACE INTO timer_presets (id, name, duration_seconds, created_at, updated_at, is_deleted, deleted_at)
+VALUES (:id, :name, :durationSeconds, :createdAt, :updatedAt, :isDeleted, :deletedAt);
+
+deletePreset:
+DELETE FROM timer_presets WHERE id = :id;
+
+
+-- ============================================================================
+-- 10. LOCAL SYNC IDENTITY & GENERATION
+-- ============================================================================
+CREATE TABLE sync_local_identity (
+    singleton_id INTEGER NOT NULL PRIMARY KEY CHECK (singleton_id = 1),
+    device_id TEXT NOT NULL,
+    device_name TEXT NOT NULL,
+    current_epoch TEXT NOT NULL,
+    epoch_counter INTEGER NOT NULL DEFAULT 1,
+    last_restored_at INTEGER DEFAULT NULL,
+    created_at INTEGER NOT NULL
+);
+
+getLocalIdentity:
+SELECT * FROM sync_local_identity WHERE singleton_id = 1;
+
+initializeLocalIdentity:
+INSERT OR REPLACE INTO sync_local_identity (
+    singleton_id, device_id, device_name, current_epoch, epoch_counter, last_restored_at, created_at
+) VALUES (
+    1, :deviceId, :deviceName, :currentEpoch, 1, NULL, :createdAt
+);
+
+bumpRestoreEpoch:
+UPDATE sync_local_identity SET
+    current_epoch = :newEpoch,
+    epoch_counter = epoch_counter + 1,
+    last_restored_at = :restoredAt
+WHERE singleton_id = 1;
+
+
+-- ============================================================================
+-- 11. PAIRED DEVICES & SYNC WATERMARKS
+-- ============================================================================
+CREATE TABLE sync_paired_devices (
+    peer_id TEXT NOT NULL PRIMARY KEY,
+    peer_name TEXT NOT NULL,
+    public_key BLOB NOT NULL,
+    paired_at INTEGER NOT NULL,
+    last_connected_at INTEGER DEFAULT NULL,
+    last_sent_hlc TEXT DEFAULT NULL,
+    last_received_hlc TEXT DEFAULT NULL,
+    last_known_peer_epoch TEXT DEFAULT NULL,
+    last_known_peer_epoch_counter INTEGER NOT NULL DEFAULT 1,
+    acknowledged_hlc TEXT DEFAULT NULL,
+    sync_status TEXT NOT NULL DEFAULT 'PAIRED' CHECK (sync_status IN ('PAIRED', 'BLOCKED', 'REVOKED'))
+);
+
+selectAllPairedDevices:
+SELECT * FROM sync_paired_devices WHERE sync_status = 'PAIRED';
+
+selectPairedDeviceById:
+SELECT * FROM sync_paired_devices WHERE peer_id = :peerId;
+
+upsertPairedDevice:
+INSERT OR REPLACE INTO sync_paired_devices (
+    peer_id, peer_name, public_key, paired_at, last_connected_at,
+    last_sent_hlc, last_received_hlc, last_known_peer_epoch,
+    last_known_peer_epoch_counter, acknowledged_hlc, sync_status
+) VALUES (
+    :peerId, :peerName, :publicKey, :pairedAt, :lastConnectedAt,
+    :lastSentHlc, :lastReceivedHlc, :lastKnownPeerEpoch,
+    :lastKnownPeerEpochCounter, :acknowledgedHlc, :syncStatus
+);
+
+updatePeerSyncWatermark:
+UPDATE sync_paired_devices SET
+    last_connected_at = :lastConnectedAt,
+    last_received_hlc = :lastReceivedHlc,
+    last_known_peer_epoch = :lastKnownPeerEpoch,
+    last_known_peer_epoch_counter = :lastKnownPeerEpochCounter
+WHERE peer_id = :peerId;
+
+updatePeerSentWatermark:
+UPDATE sync_paired_devices SET
+    last_sent_hlc = :lastSentHlc
+WHERE peer_id = :peerId;
+
+updatePeerAcknowledgedWatermark:
+UPDATE sync_paired_devices SET
+    acknowledged_hlc = :acknowledgedHlc
+WHERE peer_id = :peerId;
+
+clearPeerSyncWatermarks:
+UPDATE sync_paired_devices SET
+    last_sent_hlc = NULL,
+    last_received_hlc = NULL,
+    acknowledged_hlc = NULL;
+
+unpairDevice:
+DELETE FROM sync_paired_devices WHERE peer_id = :peerId;
+
+
+-- ============================================================================
+-- 12. FIELD-LEVEL HYBRID LOGICAL CLOCK (HLC) REGISTRY
+-- ============================================================================
+CREATE TABLE sync_entity_field_hlc (
+    entity_type TEXT NOT NULL,             -- 'TASK', 'SUBTASK', 'RECURRING_SERIES', 'OCCURRENCE', 'HABIT', etc.
+    entity_id TEXT NOT NULL,               -- Primary key of entity
+    field_name TEXT NOT NULL,              -- Column name e.g. 'title', 'quadrant', 'is_completed', 'is_deleted'
+    hlc TEXT NOT NULL,                     -- Hybrid Logical Clock formatted string: "<millis>:<counter>:<device_id>"
+    epoch TEXT NOT NULL,                   -- Epoch under which the field was written
+    PRIMARY KEY (entity_type, entity_id, field_name)
+);
+
+CREATE INDEX idx_field_hlc_lookup ON sync_entity_field_hlc(entity_type, entity_id);
+
+getFieldHlc:
+SELECT hlc, epoch FROM sync_entity_field_hlc
+WHERE entity_type = :entityType AND entity_id = :entityId AND field_name = :fieldName;
+
+selectFieldHlcsForEntity:
+SELECT * FROM sync_entity_field_hlc
+WHERE entity_type = :entityType AND entity_id = :entityId;
+
+getAllFieldHlcsForEntity:
+SELECT field_name, hlc, epoch FROM sync_entity_field_hlc
+WHERE entity_type = :entityType AND entity_id = :entityId;
+
+selectAllFieldHlcs:
+SELECT * FROM sync_entity_field_hlc;
+
+upsertFieldHlc:
+INSERT OR REPLACE INTO sync_entity_field_hlc (entity_type, entity_id, field_name, hlc, epoch)
+VALUES (:entityType, :entityId, :fieldName, :hlc, :epoch);
+
+deleteFieldHlcsForEntity:
+DELETE FROM sync_entity_field_hlc
+WHERE entity_type = :entityType AND entity_id = :entityId;
+
+clearFieldHlcs:
+DELETE FROM sync_entity_field_hlc;
+
+
+-- ============================================================================
+-- 13. DURABLE OUTBOUND CHANGE JOURNAL
+-- ============================================================================
+CREATE TABLE sync_change_journal (
+    change_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    hlc TEXT NOT NULL,                     -- HLC assigned to this mutation
+    epoch TEXT NOT NULL,                   -- Active local epoch
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK (operation IN ('UPSERT', 'FIELD_UPDATE', 'DELETE')),
+    field_name TEXT DEFAULT NULL,          -- Null if full upsert/delete; column name if field update
+    payload_json TEXT DEFAULT NULL,        -- Serialized value or delta object
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_change_journal_hlc ON sync_change_journal(hlc);
+CREATE INDEX idx_change_journal_entity ON sync_change_journal(entity_type, entity_id);
+
+recordChange:
+INSERT INTO sync_change_journal (
+    hlc, epoch, entity_type, entity_id, operation, field_name, payload_json, created_at
+) VALUES (
+    :hlc, :epoch, :entityType, :entityId, :operation, :fieldName, :payloadJson, :createdAt
+);
+
+selectChangesSinceHlc:
+SELECT * FROM sync_change_journal
+WHERE hlc > :sinceHlc
+ORDER BY hlc ASC;
+
+selectAllChanges:
+SELECT * FROM sync_change_journal
+ORDER BY hlc ASC;
+
+pruneAcknowledgedChanges:
+DELETE FROM sync_change_journal
+WHERE hlc <= :minAcknowledgedHlc;
+
+clearChangeJournal:
+DELETE FROM sync_change_journal;
+
+
+-- ============================================================================
+-- 14. TOMBSTONES & CONSENSUS GARBAGE COLLECTION
+-- ============================================================================
+CREATE TABLE sync_tombstones (
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    deleted_hlc TEXT NOT NULL,
+    deleted_at INTEGER NOT NULL,           -- Epoch ms
+    can_purge INTEGER NOT NULL DEFAULT 0,  -- Set to 1 once all paired peers have acknowledged
+    PRIMARY KEY (entity_type, entity_id)
+);
+
+CREATE INDEX idx_tombstones_hlc ON sync_tombstones(deleted_hlc);
+
+insertTombstone:
+INSERT OR REPLACE INTO sync_tombstones (entity_type, entity_id, deleted_hlc, deleted_at, can_purge)
+VALUES (:entityType, :entityId, :deletedHlc, :deletedAt, 0);
+
+selectTombstone:
+SELECT * FROM sync_tombstones
+WHERE entity_type = :entityType AND entity_id = :entityId;
+
+selectAllActiveTombstones:
+SELECT * FROM sync_tombstones WHERE can_purge = 0;
+
+selectAllTombstones:
+SELECT * FROM sync_tombstones;
+
+getMinAcknowledgedWatermark:
+SELECT MIN(acknowledged_hlc) AS min_ack_hlc
+FROM sync_paired_devices
+WHERE sync_status = 'PAIRED';
+
+markTombstonesEligibleForPurge:
+UPDATE sync_tombstones
+SET can_purge = 1
+WHERE deleted_hlc <= :minAckHlc;
+
+purgeSafeTombstones:
+DELETE FROM sync_tombstones
+WHERE can_purge = 1;
+
+clearTombstones:
+DELETE FROM sync_tombstones;

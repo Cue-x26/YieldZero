@@ -1,0 +1,73 @@
+# ==============================================================================
+# YieldZero — .gitignore
+# ==============================================================================
+
+# Gradle & Kotlin build caches / outputs
+**/build/
+**/.gradle/
+**/.kotlin/
+**/.cxx/
+**/.externalNativeBuild/
+*.class
+*.dex
+*.ap_
+
+# Keep Gradle wrapper executable JAR
+!**/gradle/wrapper/gradle-wrapper.jar
+
+# Compiled packages & release deliverables (kept locally in release-builds/)
+release-builds/
+builds/
+*.apk
+*.apks
+*.aab
+*.jar
+*.tar.gz
+*.AppImage
+*.pkg.tar.zst
+
+# Local environment & signing credentials
+**/local.properties
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+signing.properties
+google-services.json
+
+# Generated test screenshots, visual diffs, and runtime test attachments
+screenshots/
+app/screenshots/
+app/composeApp/screenshots/
+app/composeApp/attachments/
+
+# Runtime SQLite / user data
+.yieldzero/
+*.db
+*.db-wal
+*.db-shm
+
+# Logs, crash dumps, and profiling traces
+*.log
+*.hprof
+hs_err_pid*.log
+replay_pid*.log
+last_crash.txt
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# IDE & OS metadata
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
