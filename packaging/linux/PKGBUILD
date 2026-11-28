@@ -15,7 +15,19 @@ conflicts=('yieldzero')
 
 package() {
     cd "${startdir}"
-    local release_archive="../../release-builds/linux/YieldZero-Linux-x86_64.tar.gz"
+    local release_archive="$startdir/../../release-builds/linux/YieldZero-Linux-x86_64.tar.gz"
+    local license_file="$startdir/../../LICENSE"
+
+    if [ ! -f "$release_archive" ] || [ ! -s "$release_archive" ]; then
+        echo "ERROR: Missing or empty Linux release archive: $release_archive" >&2
+        echo "Build and package it first (from app/: ./gradlew :composeApp:createReleaseDistributable --no-daemon, then from repo root: ./scripts/package_release_artifacts.sh)." >&2
+        return 1
+    fi
+
+    if [ ! -f "$license_file" ]; then
+        echo "ERROR: Missing MIT license file: $license_file" >&2
+        return 1
+    fi
 
     # 1. Install Desktop Entry
     install -Dm644 "yieldzero.desktop" "${pkgdir}/usr/share/applications/yieldzero.desktop"
@@ -26,8 +38,10 @@ package() {
 
     # 3. Install Self-Contained Application Image
     install -d "${pkgdir}/usr/lib/yieldzero"
-    if [ -f "$release_archive" ]; then
-        tar -xzf "$release_archive" -C "${pkgdir}/usr/lib/yieldzero" --strip-components=1
+    tar -xzf "$release_archive" -C "${pkgdir}/usr/lib/yieldzero" --strip-components=1
+    if [ ! -x "${pkgdir}/usr/lib/yieldzero/bin/yieldzero" ]; then
+        echo "ERROR: Extracted application directory is missing launcher binary: ${pkgdir}/usr/lib/yieldzero/bin/yieldzero" >&2
+        return 1
     fi
 
     install -d "${pkgdir}/usr/bin"
@@ -37,10 +51,5 @@ exec /usr/lib/yieldzero/bin/yieldzero "$@"
 EOF
     chmod 755 "${pkgdir}/usr/bin/yieldzero"
 
-    local license_file="$startdir/../../LICENSE"
-    if [ ! -f "$license_file" ]; then
-        echo "ERROR: Missing MIT license file: $license_file" >&2
-        return 1
-    fi
     install -Dm644 "$license_file" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }
