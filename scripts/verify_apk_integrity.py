@@ -10,6 +10,17 @@ import subprocess
 import zipfile
 import re
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from android_sdk_tools import (
+    MissingAndroidBuildToolsError,
+    resolve_android_build_tools,
+    resolve_default_apk_path,
+)
+
+
 def verify_apk(apk_path):
     print(f"=== VERIFYING APK: {apk_path} ===")
     if not os.path.isfile(apk_path):
@@ -20,15 +31,15 @@ def verify_apk(apk_path):
     print(f"File size: {size} bytes ({size / (1024*1024):.2f} MB)")
 
     # 1. Inspect Badging
-    aapt_bin = os.path.expanduser("~/Android/Sdk/build-tools/36.0.0/aapt")
-    aapt2_bin = os.path.expanduser("~/Android/Sdk/build-tools/36.0.0/aapt2")
-    apksigner_bin = os.path.expanduser("~/Android/Sdk/build-tools/36.0.0/apksigner")
+    try:
+        tools = resolve_android_build_tools(("aapt", "aapt2", "apksigner"))
+    except MissingAndroidBuildToolsError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return False
 
-    if not os.path.isfile(aapt_bin):
-        print("WARNING: aapt not found at standard path, trying PATH")
-        aapt_bin = "aapt"
-        aapt2_bin = "aapt2"
-        apksigner_bin = "apksigner"
+    aapt_bin = tools["aapt"]
+    aapt2_bin = tools["aapt2"]
+    apksigner_bin = tools["apksigner"]
 
     print("\n--- 1. Checking AAPT Badging & Resources ---")
     badging_res = subprocess.run([aapt_bin, "dump", "badging", apk_path], capture_output=True, text=True)
@@ -108,6 +119,6 @@ def verify_apk(apk_path):
     return True
 
 if __name__ == "__main__":
-    target = sys.argv[1] if len(sys.argv) > 1 else "release-builds/android/YieldZero-Android-Release.apk"
+    target = resolve_default_apk_path(sys.argv[1] if len(sys.argv) > 1 else None)
     success = verify_apk(target)
     sys.exit(0 if success else 1)

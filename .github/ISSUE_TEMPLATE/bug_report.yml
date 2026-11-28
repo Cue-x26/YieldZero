@@ -1,0 +1,73 @@
+name: Bug Report
+description: Report a bug or unexpected behaviour in YieldZero
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please share only what is needed to reproduce the issue. Do not include personal tasks, backups, or pairing/identity keys.
+
+  - type: input
+    id: version
+    attributes:
+      label: YieldZero version
+      description: Version shown in the release or package you installed.
+      placeholder: "e.g. v1.0.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Device / Linux distribution
+      description: General OS version or Linux distribution and display server (no personal identifiers needed).
+      placeholder: "e.g. Android 16 or CachyOS (Wayland)"
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Tap or click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      placeholder: What you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      placeholder: What actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots or supporting evidence
+      description: Optional screenshots, logs, or stack traces. Remove any private data before attaching.
+      placeholder: Paste logs or attach screenshots here (optional).
+    validations:
+      required: false

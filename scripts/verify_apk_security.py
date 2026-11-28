@@ -15,9 +15,15 @@ import subprocess
 import zipfile
 import re
 
-AAPT_BIN = os.path.expanduser("~/Android/Sdk/build-tools/36.0.0/aapt")
-AAPT2_BIN = os.path.expanduser("~/Android/Sdk/build-tools/36.0.0/aapt2")
-APKSIGNER_BIN = os.path.expanduser("~/Android/Sdk/build-tools/36.0.0/apksigner")
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from android_sdk_tools import (
+    MissingAndroidBuildToolsError,
+    resolve_android_build_tools,
+    resolve_default_apk_path,
+)
 
 FORBIDDEN_PERMISSIONS = {
     "android.permission.USE_EXACT_ALARM": "Restricted permission triggering Google Play Protect harmful app warnings on sideloaded APKs.",
@@ -49,12 +55,27 @@ def audit_apk_security(apk_path):
         print(f"[FAIL] Target APK does not exist: {apk_path}")
         return False
 
+    try:
+        tools = resolve_android_build_tools(("aapt", "aapt2", "apksigner"))
+    except MissingAndroidBuildToolsError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return False
+
+    aapt_bin = tools["aapt"]
+    aapt2_bin = tools["aapt2"]
+    apksigner_bin = tools["apksigner"]
+
     issues = []
     warnings = []
 
     # 1. Inspect Permissions
     print("\n--- 1. Auditing Declared Permissions ---")
-    perm_res = subprocess.run([AAPT_BIN, "dump", "permissions", apk_path], capture_output=True, text=True)
+    perm_res = subprocess.run([aapt_bin, "dump", "permissions", apk_path], capture_output=True, text=True)
+    if perm_res.returncode != 0:
+        print(f"[FAIL] aapt dump permissions returned code {perm_res.returncode}")
+        if perm_res.stderr:
+            print(perm_res.stderr)
+        return False
     declared_perms = [
         line.split("'")[1] for line in perm_res.stdout.splitlines() if "uses-permission: name=" in line
     ]
@@ -70,7 +91,12 @@ def audit_apk_security(apk_path):
 
     # 2. Inspect Exported Components
     print("\n--- 2. Auditing Component Exposure & Intent Filters ---")
-    xml_res = subprocess.run([AAPT2_BIN, "dump", "xmltree", apk_path, "--file", "AndroidManifest.xml"], capture_output=True, text=True)
+    xml_res = subprocess.run([aapt2_bin, "dump", "xmltree", apk_path, "--file", "AndroidManifest.xml"], capture_output=True, text=True)
+    if xml_res.returncode != 0:
+        print(f"[FAIL] aapt2 dump xmltree returned code {xml_res.returncode}")
+        if xml_res.stderr:
+            print(xml_res.stderr)
+        return False
     
     current_elem = None
     elem_name = None
@@ -123,7 +149,12 @@ def audit_apk_security(apk_path):
 
     # 4. Check APK Signature
     print("\n--- 4. Auditing Signing Identity & Schemes ---")
-    sig_res = subprocess.run([APKSIGNER_BIN, "verify", "--verbose", "--print-certs", apk_path], capture_output=True, text=True)
+    sig_res = subprocess.run([apksigner_bin, "verify", "--verbose", "--print-certs", apk_path], capture_output=True, text=True)
+    if sig_res.returncode != 0:
+        print(f"[FAIL] apksigner verify returned code {sig_res.returncode}")
+        if sig_res.stderr:
+            print(sig_res.stderr)
+        return False
     if "Verified using v2 scheme" in sig_res.stdout:
         print("  [PASS] APK Signature Scheme v2 verified.")
     else:
@@ -151,6 +182,6 @@ def audit_apk_security(apk_path):
         return False
 
 if __name__ == "__main__":
-    target = sys.argv[1] if len(sys.argv) > 1 else "release-builds/android/YieldZero-Android-Release.apk"
+    target = resolve_default_apk_path(sys.argv[1] if len(sys.argv) > 1 else None)
     success = audit_apk_security(target)
     sys.exit(0 if success else 1)

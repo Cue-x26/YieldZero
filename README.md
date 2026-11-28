@@ -2,7 +2,14 @@
 
 Local-first, AMOLED dark-mode productivity application for **Android** and **Linux (`x86_64`)** built with **Kotlin Multiplatform**, **Compose Multiplatform**, and **SQLDelight**.
 
-> **Signing notice:** Release APKs built from the default configuration use the local Android debug keystore (`~/.android/debug.keystore`) so test builds install/upgrade consistently across development devices. Configure a dedicated release keystore externally before public distribution (never commit keystores or signing secrets).
+> **Signing notice:** Release APKs built from the default configuration use the local Android debug keystore (`~/.android/debug.keystore`) so development builds install/upgrade consistently across test devices. Configure a dedicated release keystore externally before publishing production Android updates (never commit keystores or signing secrets).
+
+---
+
+## Downloads & Releases
+
+- Prebuilt release binaries (`YieldZero-Android-Release.apk`, `YieldZero-Android-Release.aab`, `YieldZero-Linux-x86_64.tar.gz`) are published as attachments on **GitHub Releases**.
+- `release-builds/` is a local, `.gitignore`-ignored output directory created only when packaging local builds on your machine; generated binaries are not tracked in Git.
 
 ---
 
@@ -27,7 +34,7 @@ Local-first, AMOLED dark-mode productivity application for **Android** and **Lin
 
 ## Technology Stack
 
-Verified from [libs.versions.toml](file:///home/flame26/Documents/projects/YieldZero/app/gradle/libs.versions.toml) and [build.gradle.kts](file:///home/flame26/Documents/projects/YieldZero/app/composeApp/build.gradle.kts):
+Verified from [app/gradle/libs.versions.toml](app/gradle/libs.versions.toml) and [app/composeApp/build.gradle.kts](app/composeApp/build.gradle.kts):
 
 | Component | Technology / Version |
 |---|---|
@@ -45,86 +52,150 @@ Verified from [libs.versions.toml](file:///home/flame26/Documents/projects/Yield
 
 ## Project Structure
 
+Tracked repository layout:
+
 ```text
 YieldZero/
-├── .agents/skills/                  # Project-local development skills (kmp-performance)
-├── app/                             # Active KMP Android + Linux Desktop application
+├── .github/
+│   └── ISSUE_TEMPLATE/
+│       └── bug_report.yml           # GitHub bug report form
+├── app/                             # KMP Android + Linux Desktop Gradle project
 │   ├── composeApp/
 │   │   ├── build.gradle.kts
-│   │   ├── proguard-rules.pro
 │   │   ├── compose-desktop-proguard.pro
+│   │   ├── proguard-rules.pro
 │   │   └── src/
-│   │       ├── commonMain/          # Shared UI, design system, domain, SQLDelight, sync, audio
 │   │       ├── androidMain/         # Android MainActivity, notifications, photo picker, Camera2, SQLite
 │   │       ├── androidUnitTest/     # Android JVM unit tests
+│   │       ├── commonMain/          # Shared UI, design system, domain, SQLDelight, sync, audio
 │   │       ├── desktopMain/         # Linux Desktop entrypoint, bundled audio assets, D-Bus, V4L2/Swing
 │   │       └── desktopTest/         # Desktop JVM/Skia UI, DB, timing, audio, notification & sync tests
 │   ├── gradle/                      # Gradle wrapper and libs.versions.toml version catalog
 │   ├── build.gradle.kts
 │   ├── gradle.properties
 │   ├── gradlew
-│   ├── local.properties
+│   ├── gradlew.bat
 │   └── settings.gradle.kts
 ├── packaging/linux/                 # Arch / CachyOS desktop integration scripts, .desktop entry, PKGBUILD, icons
-├── release-builds/
-│   ├── android/                     # Current Android release deliverables (.apk / .aab)
-│   └── linux/                       # Current Linux release archive (YieldZero-Linux-x86_64.tar.gz)
-├── scripts/                         # APK integrity & security verification utilities
+├── scripts/
+│   ├── android_sdk_tools.py         # Portable Android Build-Tools discovery helper
+│   ├── package_release_artifacts.sh # Validates and copies Gradle release outputs into release-builds/
+│   ├── verify_apk_integrity.py      # APK manifest/DEX/signature integrity checker
+│   └── verify_apk_security.py       # APK permission/exposure/bytecode security audit
 ├── .gitignore
-└── AGENTS.md
+├── LICENSE                          # MIT License
+└── README.md
 ```
+
+**Local ignored files and directories (not tracked in Git):**
+- `app/local.properties` — Local machine-specific Android SDK configuration (`sdk.dir=/path/to/Android/Sdk`), ignored via `.gitignore`.
+- `release-builds/` — Local output directory populated by [scripts/package_release_artifacts.sh](scripts/package_release_artifacts.sh), ignored via `.gitignore`.
 
 ---
 
-## Prerequisites
+## Prerequisites & Fresh-Clone Setup (Linux / CachyOS)
 
-- **JDK 17** (e.g., OpenJDK 17 on Arch / CachyOS Linux).
-- **Android SDK** with Platform `android-36` and Build-Tools `36.0.0`, configured via `app/local.properties` (`sdk.dir=...`).
-- **Linux runtime audio / notifications (optional):** PipeWire / PulseAudio (`libpulse`) and `gdbus` / `notify-send` (`libnotify`).
+1. **JDK 17** (e.g., `jdk17-openjdk` on Arch / CachyOS Linux).
+2. **Android SDK** with Platform `android-36` and Build-Tools `36.0.0`.
+   From a fresh clone, configure the SDK path using either environment variables (`ANDROID_SDK_ROOT` or `ANDROID_HOME`) or a local `app/local.properties` file.
+   Run from the **repository root** (Option A) or in your shell (Option B):
+   ```bash
+   # Option A (Run from the repository root — Bash, zsh, or Fish):
+   # Create local ignored app/local.properties (adjust path if your SDK is elsewhere)
+   printf 'sdk.dir=%s\n' "$HOME/Android/Sdk" > app/local.properties
+
+   # Option B (Run from any directory — Bash / zsh): export ANDROID_SDK_ROOT
+   export ANDROID_SDK_ROOT="$HOME/Android/Sdk"
+   ```
+   ```fish
+   # Option B (Run from any directory — Fish shell, e.g. CachyOS default):
+   set -gx ANDROID_SDK_ROOT "$HOME/Android/Sdk"
+   ```
+3. **Python 3** (for the APK verification scripts under `scripts/`).
+4. **Linux runtime audio / notifications (optional):** PipeWire / PulseAudio (`pipewire`, `pipewire-pulse`, `libpulse`) and `gdbus` / `notify-send` (`libnotify`).
 
 ---
 
 ## Building, Testing & Packaging
 
-Run Gradle commands from `app/`:
+All Gradle commands use the wrapper inside `app/`. Each command block below explicitly notes which directory to run from.
 
-### Run Automated Tests
+### 1. Run Automated Tests
+
+Run from **`app/`**:
 ```bash
-cd app
-
-# Android unit tests
+# Run from app/
+# Android JVM unit tests
 ./gradlew :composeApp:testDebugUnitTest --no-daemon
 
 # Desktop functional, UI, DB, timing, audio, notification & sync tests
 ./gradlew :composeApp:desktopTest --no-daemon
 ```
 
-### Build Android Release Artifacts
+### 2. Build Android Release Artifacts (APK & AAB)
+
+Run from **`app/`**:
 ```bash
-cd app
+# Run from app/
 ./gradlew :composeApp:assembleRelease :composeApp:bundleRelease --no-daemon
 ```
-Copy/verify deliverables in `release-builds/android/`:
+
+Gradle writes the raw outputs to:
+- APK: `app/composeApp/build/outputs/apk/release/composeApp-release.apk`
+- AAB: `app/composeApp/build/outputs/bundle/release/composeApp-release.aab`
+
+### 3. Build Linux `x86_64` Release Distributable
+
+Run from **`app/`**:
+```bash
+# Run from app/
+./gradlew :composeApp:createReleaseDistributable --no-daemon
+```
+
+Gradle writes the self-contained application image (bundled `jlink` runtime, ProGuard-optimized JARs, Skiko Linux `x64`, SQLite JNI, and bundled audio assets) to:
+- `app/composeApp/build/compose/binaries/main-release/app/yieldzero/`
+
+### 4. Package Build Outputs into `release-builds/`
+
+After running the Android and Linux release Gradle tasks above, run [scripts/package_release_artifacts.sh](scripts/package_release_artifacts.sh) from the **repository root** to verify the generated Gradle outputs, create the compressed Linux archive, and copy all deliverables into the local ignored `release-builds/` directory without removing previous deliverables if any source artifact is missing or invalid:
+
+```bash
+# Run from the repository root
+./scripts/package_release_artifacts.sh
+```
+
+This populates:
 - `release-builds/android/YieldZero-Android-Release.apk`
 - `release-builds/android/YieldZero-Android-Release.aab`
+- `release-builds/linux/YieldZero-Linux-x86_64.tar.gz`
 
-Verify APK manifest/DEX integrity and security properties:
+### 5. Verify the Release APK
+
+The APK verification scripts live in `scripts/` at the repository root and automatically locate a complete Build-Tools set (`aapt`, `aapt2`, `apksigner`) from a single Build-Tools version directory via `ANDROID_SDK_ROOT`, `ANDROID_HOME`, `app/local.properties`, or `~/Android/Sdk`, falling back to `PATH` only if all three tools are available there.
+
+Run from the **repository root**:
 ```bash
+# Run from the repository root
 python3 scripts/verify_apk_integrity.py release-builds/android/YieldZero-Android-Release.apk
 python3 scripts/verify_apk_security.py release-builds/android/YieldZero-Android-Release.apk
 ```
 
-### Build Linux x86_64 Release Distribution
+### 6. Run or Install the Linux Desktop Release
+
+Run the packaged (or source fallback) desktop app from the **repository root** using [packaging/linux/run_desktop.sh](packaging/linux/run_desktop.sh):
 ```bash
-cd app
-./gradlew :composeApp:createReleaseDistributable --no-daemon
+# Run from the repository root
+./packaging/linux/run_desktop.sh
 ```
-Packaged into `release-builds/linux/YieldZero-Linux-x86_64.tar.gz` as a self-contained portable application image (trimmed JVM runtime + ProGuard-optimized JARs + classpath audio resources). Extract and run directly:
+
+Or extract and run the packaged archive from the **repository root**:
 ```bash
+# Run from the repository root
 tar -xzf release-builds/linux/YieldZero-Linux-x86_64.tar.gz
 ./yieldzero/bin/yieldzero
 ```
-For Arch / CachyOS menu integration and `PKGBUILD`, see [packaging/linux/README_CACHYOS.md](file:///home/flame26/Documents/projects/YieldZero/packaging/linux/README_CACHYOS.md).
+
+For CachyOS / Arch Linux desktop menu integration (`install.sh` / `uninstall.sh`) and `PKGBUILD` packaging, see [packaging/linux/README_CACHYOS.md](packaging/linux/README_CACHYOS.md).
 
 ---
 
@@ -132,3 +203,10 @@ For Arch / CachyOS menu integration and `PKGBUILD`, see [packaging/linux/README_
 
 - **Linux Desktop:** `~/.yieldzero/` (`yieldzero.db`, `backups/`, `attachments/`, identity keys).
 - **Android:** Application private storage (`filesDir`, SQLite database, SharedPreferences timer snapshot store, Android Keystore identity keys).
+
+---
+
+## Contributing & License
+
+- Found a bug? Open an issue using [.github/ISSUE_TEMPLATE/bug_report.yml](.github/ISSUE_TEMPLATE/bug_report.yml).
+- YieldZero is licensed under the MIT License — see [LICENSE](LICENSE).

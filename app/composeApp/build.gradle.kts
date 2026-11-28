@@ -65,8 +65,8 @@ android {
         applicationId = "com.yieldzero.design.preview"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.7.1-notifications"
+        versionCode = 19
+        versionName = "1.0.1"
     }
 
     signingConfigs {
@@ -128,7 +128,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.AppImage)
             packageName = "yieldzero"
-            packageVersion = "0.6.0"
+            packageVersion = "1.0.1"
             description = "YieldZero — AMOLED Local-First Productivity"
             vendor = "YieldZero"
             modules("java.instrument", "java.naming", "java.sql", "jdk.unsupported")
