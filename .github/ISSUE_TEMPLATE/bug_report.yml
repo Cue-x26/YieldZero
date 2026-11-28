@@ -13,7 +13,7 @@ body:
     attributes:
       label: YieldZero version
       description: Version shown in the release or package you installed.
-      placeholder: "e.g. v1.0.1"
+      placeholder: "e.g. v1.0.0"
     validations:
       required: true
 

@@ -2,12 +2,13 @@
 
 Local-first, AMOLED dark-mode productivity application for **Android** and **Linux (`x86_64`)** built with **Kotlin Multiplatform**, **Compose Multiplatform**, and **SQLDelight**.
 
-> **Signing notice:** Release APKs built from the default configuration use the local Android debug keystore (`~/.android/debug.keystore`) so development builds install/upgrade consistently across test devices. Configure a dedicated release keystore externally before publishing production Android updates (never commit keystores or signing secrets).
+> **Signing notice:** Release Android builds currently use the machine-local Android debug keystore (`~/.android/debug.keystore`). An APK can update an existing installation only when signed with a compatible signing identity — debug keystores generated on different machines are **not** interchangeable, and moving later to a dedicated release keystore will require backing up data, uninstalling the debug-signed build, installing the release-signed APK, and restoring. Never commit keystores or signing secrets.
 
 ---
 
 ## Downloads & Releases
 
+- **Release status:** The latest published GitHub release remains `v1.0.0`, while the current `main` branch contains unreleased `1.0.1` version metadata.
 - Prebuilt release binaries (`YieldZero-Android-Release.apk`, `YieldZero-Android-Release.aab`, `YieldZero-Linux-x86_64.tar.gz`) are published as attachments on **GitHub Releases**.
 - `release-builds/` is a local, `.gitignore`-ignored output directory created only when packaging local builds on your machine; generated binaries are not tracked in Git.
 
@@ -80,8 +81,8 @@ YieldZero/
 ├── scripts/
 │   ├── android_sdk_tools.py         # Portable Android Build-Tools discovery helper
 │   ├── package_release_artifacts.sh # Validates and copies Gradle release outputs into release-builds/
-│   ├── verify_apk_integrity.py      # APK manifest/DEX/signature integrity checker
-│   └── verify_apk_security.py       # APK permission/exposure/bytecode security audit
+│   ├── verify_apk_integrity.py      # APK badging, DEX descriptor-heuristic & signature checker
+│   └── verify_apk_security.py       # APK manifest, heuristic DEX & signature checks
 ├── .gitignore
 ├── LICENSE                          # MIT License
 └── README.md
@@ -112,7 +113,11 @@ YieldZero/
    set -gx ANDROID_SDK_ROOT "$HOME/Android/Sdk"
    ```
 3. **Python 3** (for the APK verification scripts under `scripts/`).
-4. **Linux runtime audio / notifications (optional):** PipeWire / PulseAudio (`pipewire`, `pipewire-pulse`, `libpulse`) and `gdbus` / `notify-send` (`libnotify`).
+4. **Linux desktop dependencies (Arch / CachyOS vs. standalone archive):**
+   - **Arch / CachyOS package ([packaging/linux/PKGBUILD](packaging/linux/PKGBUILD)):**
+     - Required (`depends`): `pipewire`, `pipewire-pulse`, `libpulse`.
+     - Optional (`optdepends`): `libnotify` (Desktop D-Bus notification integration), `gnome-shell-extension-appindicator` (status notifier support).
+   - **Manually extracted distribution (`YieldZero-Linux-x86_64.tar.gz`):** Bundles a trimmed JVM runtime, Skiko, and SQLite JNI, so no system JDK is needed; however, `pacman` does not manage host libraries for a manual extraction, so ensure a working PipeWire/PulseAudio stack (`pipewire`, `pipewire-pulse`, `libpulse`) is installed on the host (and optionally `libnotify` / `gdbus` for notifications).
 
 ---
 
@@ -195,7 +200,7 @@ tar -xzf release-builds/linux/YieldZero-Linux-x86_64.tar.gz
 ./yieldzero/bin/yieldzero
 ```
 
-For CachyOS / Arch Linux desktop menu integration (`install.sh` / `uninstall.sh`) and `PKGBUILD` packaging, see [packaging/linux/README_CACHYOS.md](packaging/linux/README_CACHYOS.md).
+For CachyOS / Arch Linux desktop menu integration (`install.sh` / `uninstall.sh`) and native packaging via [packaging/linux/PKGBUILD](packaging/linux/PKGBUILD) (which declares `pipewire`, `pipewire-pulse`, and `libpulse` as `depends`, and `libnotify` and `gnome-shell-extension-appindicator` as `optdepends`, unlike the unmanaged standalone tarball), see [packaging/linux/README_CACHYOS.md](packaging/linux/README_CACHYOS.md).
 
 ---
 
@@ -208,5 +213,5 @@ For CachyOS / Arch Linux desktop menu integration (`install.sh` / `uninstall.sh`
 
 ## Contributing & License
 
-- Found a bug? Open an issue using [.github/ISSUE_TEMPLATE/bug_report.yml](.github/ISSUE_TEMPLATE/bug_report.yml).
+- Found a bug? Open an issue via [GitHub Bug Report](https://github.com/Cue-x26/YieldZero/issues/new?template=bug_report.yml).
 - YieldZero is licensed under the MIT License — see [LICENSE](LICENSE).
