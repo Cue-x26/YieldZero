@@ -275,10 +275,24 @@ class UsabilityRefinementsUiTest {
         try {
             harness.pump(8)
 
-            // Open an existing task from the live Matrix inside YieldZeroApp
-            val firstTask = SampleData.initialTasks.first()
-            val taskRow = harness.findNodeByExactText(firstTask.title)
-            assertNotNull(taskRow, "Sample task '${firstTask.title}' must be rendered on MatrixScreen")
+            // Create a task via QuickAdd on an empty Matrix and open it inside YieldZeroApp
+            val taskTitle = "Editable Focus Task"
+            controller.openQuickAdd()
+            harness.pump(8)
+            val quickAddTitleInput = harness.allSemanticsNodes()
+                .firstOrNull { it.config.getOrNull(SemanticsActions.SetText) != null }
+            assertNotNull(quickAddTitleInput, "QuickAdd title input must be mounted")
+            quickAddTitleInput.config.getOrNull(SemanticsActions.SetText)?.action?.invoke(
+                AnnotatedString(taskTitle)
+            )
+            harness.pump(8)
+            val addBtn = harness.findNodeByExactText("Add")
+            assertNotNull(addBtn, "QuickAdd Add button must be present")
+            harness.clickNode(addBtn)
+            harness.pump(8)
+
+            val taskRow = harness.findNodeByExactText(taskTitle)
+            assertNotNull(taskRow, "Created task '$taskTitle' must be rendered on MatrixScreen")
             harness.clickNode(taskRow)
             harness.pump(8)
 

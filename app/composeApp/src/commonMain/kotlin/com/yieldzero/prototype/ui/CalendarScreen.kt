@@ -56,6 +56,7 @@ fun CalendarScreen(
     tasks: List<Task> = emptyList(),
     onBack: () -> Unit,
     onToggleTaskComplete: ((Task) -> Unit)? = null,
+    onTaskClick: ((Task) -> Unit)? = null,
     onAddTaskForDate: ((String) -> Unit)? = null,
     onSetDayEntry: ((String, Boolean, String?) -> Unit)? = null,
     desktopController: DesktopAppController? = null,
@@ -721,6 +722,16 @@ fun CalendarScreen(
                                         .fillMaxWidth()
                                         .clip(shapes.small)
                                         .background(colors.surface3)
+                                        .then(
+                                            if (onTaskClick != null) {
+                                                Modifier.clickable {
+                                                    showDayDetailsSheet = false
+                                                    onTaskClick(task)
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                         .padding(horizontal = spacing.space3, vertical = spacing.space1),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(spacing.space1)

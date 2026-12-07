@@ -8,6 +8,10 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
+import com.yieldzero.prototype.data.DatabaseService
+import com.yieldzero.prototype.gatea.db.AppDatabase
+import com.yieldzero.prototype.gatea.db.DriverFactory
+import com.yieldzero.prototype.model.Quadrant
 import com.yieldzero.prototype.timing.TimerEngine
 import com.yieldzero.prototype.ui.DesktopAppController
 import com.yieldzero.prototype.ui.YieldZeroApp
@@ -43,10 +47,12 @@ class CoreScreensRenderSmokeTest {
         heightPx: Int,
         density: Float,
         pointerType: PointerType,
-        verifyBlock: (controller: DesktopAppController, pump: (Int) -> Unit, clickPx: (Float, Float) -> Unit) -> Unit
+        verifyBlock: (controller: DesktopAppController, dbService: DatabaseService, pump: (Int) -> Unit, clickPx: (Float, Float) -> Unit) -> Unit
     ) {
         resetEngine()
         val controller = DesktopAppController()
+        val driver = DriverFactory().createInMemoryDriver()
+        val dbService = DatabaseService(AppDatabase(driver))
         val scene = ImageComposeScene(
             width = widthPx,
             height = heightPx,
@@ -55,7 +61,8 @@ class CoreScreensRenderSmokeTest {
                 YieldZeroApp(
                     driverFactory = null,
                     desktopController = controller,
-                    onExit = {}
+                    onExit = {},
+                    databaseService = dbService
                 )
             }
         )
@@ -87,7 +94,7 @@ class CoreScreensRenderSmokeTest {
         }
         try {
             pump(4)
-            verifyBlock(controller, ::pump, ::clickPx)
+            verifyBlock(controller, dbService, ::pump, ::clickPx)
             Snapshot.sendApplyNotifications()
             frameNs += 16_000_000L
             val image = scene.render(frameNs)
@@ -95,6 +102,7 @@ class CoreScreensRenderSmokeTest {
             assertTrue(pngBytes != null && pngBytes.isNotEmpty(), "Rendered frame must encode non-empty PNG bytes")
         } finally {
             scene.close()
+            driver.close()
         }
     }
 
@@ -104,7 +112,7 @@ class CoreScreensRenderSmokeTest {
         val w = (412 * density).roundToInt()
         val h = (915 * density).roundToInt()
 
-        renderInMemory(w, h, density, PointerType.Touch) { controller, pump, clickPx ->
+        renderInMemory(w, h, density, PointerType.Touch) { controller, dbService, pump, clickPx ->
             controller.navigateToHome()
             pump(4)
             controller.navigateToTools()
@@ -132,8 +140,9 @@ class CoreScreensRenderSmokeTest {
             controller.dismissActiveModal()
             pump(6)
 
+            dbService.createTask(title = "Smoke Android Task", quadrant = Quadrant.Q1)
             controller.navigateToHome()
-            pump(4)
+            pump(6)
             clickPx(110f * density, 155f * density)
             pump(8)
             assertTrue(controller.isModalActive, "TaskDetails modal must open on Android viewport")
@@ -142,7 +151,7 @@ class CoreScreensRenderSmokeTest {
 
     @Test
     fun testCoreScreensAndModalsRenderDesktopViewport() {
-        renderInMemory(1100, 780, 1f, PointerType.Mouse) { controller, pump, clickPx ->
+        renderInMemory(1100, 780, 1f, PointerType.Mouse) { controller, dbService, pump, clickPx ->
             controller.navigateToHome()
             pump(4)
             controller.navigateToTools()
@@ -170,8 +179,9 @@ class CoreScreensRenderSmokeTest {
             controller.dismissActiveModal()
             pump(6)
 
+            dbService.createTask(title = "Smoke Desktop Task", quadrant = Quadrant.Q1)
             controller.navigateToHome()
-            pump(4)
+            pump(6)
             clickPx(140f, 165f)
             pump(8)
             assertTrue(controller.isModalActive, "TaskDetails modal must open on Desktop viewport")

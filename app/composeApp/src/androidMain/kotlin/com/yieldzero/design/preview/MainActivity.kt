@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {}
             try {
                 val svc = DatabaseService.initialize(prebuiltDriverFactory)
-                svc.seedSampleDataIfEmpty(SampleData.initialTasks, SampleData.initialHabits)
+                svc.seedInitialHabitsIfFresh(SampleData.initialHabits)
             } catch (_: Exception) {}
             try {
                 val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager

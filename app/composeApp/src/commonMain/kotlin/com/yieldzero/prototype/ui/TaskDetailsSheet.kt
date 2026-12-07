@@ -110,6 +110,8 @@ fun TaskDetailsSheet(
     )
 
     var lastCommittedSnapshot by remember(task.id) { mutableStateOf(task) }
+    var isDeletingTask by remember(task.id) { mutableStateOf(false) }
+    var localItemSeq by remember(task.id) { mutableStateOf(0) }
 
     fun syncDeadlines(updated: Task) {
         val numericId = (updated.id.filter { it.isDigit() }.take(9).toLongOrNull()
@@ -131,6 +133,7 @@ fun TaskDetailsSheet(
     }
 
     fun commitChanges(syncAlarm: Boolean = true) {
+        if (isDeletingTask) return
         val updated = buildUpdatedTask()
         if (updated != lastCommittedSnapshot) {
             lastCommittedSnapshot = updated
@@ -146,12 +149,13 @@ fun TaskDetailsSheet(
     // Debounced auto-save for typing in title / notes so focus and soft keyboard never hitch or reset
     LaunchedEffect(task.id, title, description) {
         delay(250)
-        commitChanges(syncAlarm = false)
+        if (!isDeletingTask) {
+            commitChanges(syncAlarm = false)
+        }
     }
 
     // Flush any pending unsaved text edits cleanly if sheet is dismissed via scrim tap or Back gesture
     val currentCommit by rememberUpdatedState(::commitChanges)
-    var isDeletingTask by remember(task.id) { mutableStateOf(false) }
     DisposableEffect(task.id) {
         onDispose {
             desktopController?.isTextInputActive = false
@@ -184,7 +188,7 @@ fun TaskDetailsSheet(
                 } else {
                     val now = System.currentTimeMillis()
                     val newAtt = TaskAttachment(
-                        id = "att_${now}_${attachments.size}",
+                        id = "att_${now}_${++localItemSeq}",
                         taskId = task.id,
                         fileName = outcome.storedFileName,
                         filePath = outcome.storedFilePath,
@@ -813,7 +817,7 @@ fun TaskDetailsSheet(
                         Button(
                             onClick = {
                                 if (newSubtaskText.isNotBlank()) {
-                                    val newId = "s_${System.currentTimeMillis()}"
+                                    val newId = "s_${System.currentTimeMillis()}_${++localItemSeq}"
                                     subtasks = subtasks + Subtask(newId, newSubtaskText.trim())
                                     newSubtaskText = ""
                                     commitChanges()
@@ -1037,6 +1041,7 @@ fun TaskDetailsSheet(
 
             Button(
                 onClick = {
+                    if (isDeletingTask) return@Button
                     isDeletingTask = true
                     val numericId = (task.id.filter { it.isDigit() }.take(9).toLongOrNull()
                         ?: (task.id.hashCode().toLong() and 0x7FFFFFFFL))
@@ -1044,6 +1049,7 @@ fun TaskDetailsSheet(
                     onDeleteTask(task)
                     onDismiss()
                 },
+                enabled = !isDeletingTask,
                 colors = ButtonDefaults.buttonColors(backgroundColor = colors.dangerMuted),
                 shape = shapes.small,
                 elevation = ButtonDefaults.elevation(0.dp, 0.dp, 0.dp),

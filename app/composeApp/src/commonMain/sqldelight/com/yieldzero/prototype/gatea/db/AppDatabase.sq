@@ -42,6 +42,13 @@ UPDATE recurring_series SET
     updated_at = :updatedAt
 WHERE id = :id;
 
+restoreRecurringSeries:
+UPDATE recurring_series SET
+    is_deleted = 0,
+    deleted_at = NULL,
+    updated_at = :updatedAt
+WHERE id = :id;
+
 
 -- ============================================================================
 -- 2. TASKS
@@ -91,6 +98,13 @@ SELECT * FROM tasks ORDER BY created_at ASC;
 
 countActiveTasks:
 SELECT COUNT(*) FROM tasks WHERE is_deleted = 0;
+
+countAllTasks:
+SELECT COUNT(*) FROM tasks;
+
+countActiveTasksForSeries:
+SELECT COUNT(*) FROM tasks
+WHERE recurrence_id = :recurrenceId AND is_deleted = 0;
 
 insertTask:
 INSERT OR REPLACE INTO tasks (
@@ -206,7 +220,14 @@ UPDATE subtasks SET
     is_deleted = 1,
     deleted_at = :deletedAt,
     updated_at = :updatedAt
-WHERE task_id = :taskId;
+WHERE task_id = :taskId AND is_deleted = 0;
+
+restoreSubtask:
+UPDATE subtasks SET
+    is_deleted = 0,
+    deleted_at = NULL,
+    updated_at = :updatedAt
+WHERE id = :id;
 
 hardDeleteSubtask:
 DELETE FROM subtasks WHERE id = :id;
@@ -309,6 +330,9 @@ SELECT * FROM habits WHERE id = :id;
 
 countActiveHabits:
 SELECT COUNT(*) FROM habits WHERE is_deleted = 0;
+
+countAllHabits:
+SELECT COUNT(*) FROM habits;
 
 insertHabit:
 INSERT OR REPLACE INTO habits (
@@ -442,6 +466,20 @@ softDeleteAttachment:
 UPDATE attachments SET
     is_deleted = 1,
     deleted_at = :deletedAt,
+    updated_at = :updatedAt
+WHERE id = :id;
+
+deleteAttachmentsForTask:
+UPDATE attachments SET
+    is_deleted = 1,
+    deleted_at = :deletedAt,
+    updated_at = :updatedAt
+WHERE task_id = :taskId AND is_deleted = 0;
+
+restoreAttachment:
+UPDATE attachments SET
+    is_deleted = 0,
+    deleted_at = NULL,
     updated_at = :updatedAt
 WHERE id = :id;
 
@@ -693,6 +731,10 @@ WHERE deleted_hlc <= :minAckHlc;
 purgeSafeTombstones:
 DELETE FROM sync_tombstones
 WHERE can_purge = 1;
+
+deleteTombstone:
+DELETE FROM sync_tombstones
+WHERE entity_type = :entityType AND entity_id = :entityId;
 
 clearTombstones:
 DELETE FROM sync_tombstones;

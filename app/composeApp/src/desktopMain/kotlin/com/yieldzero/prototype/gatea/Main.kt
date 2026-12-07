@@ -120,12 +120,12 @@ fun main() {
     val isBenchMode = System.getenv("APP_BENCH") == "1"
     println("APP_PROCESS_START: $processStartTime")
 
-    // Overlap SQLite WAL + sample seed warm-up on IO thread while Swing/Skiko initializes
+    // Overlap SQLite WAL + one-time habit initialization on IO thread while Swing/Skiko initializes
     val prebuiltDriverFactory = DriverFactory()
     CoroutineScope(Dispatchers.IO).launch {
         try {
             val svc = DatabaseService.initialize(prebuiltDriverFactory)
-            svc.seedSampleDataIfEmpty(SampleData.initialTasks, SampleData.initialHabits)
+            svc.seedInitialHabitsIfFresh(SampleData.initialHabits)
         } catch (_: Throwable) {}
     }
 

@@ -71,11 +71,35 @@ class TaskRepository(private val database: AppDatabase) {
 
     fun deleteTask(id: String) {
         val now = currentTimeMillis()
-        database.appDatabaseQueries.softDeleteTask(
-            deletedAt = now,
-            updatedAt = now,
-            id = id
-        )
+        database.transaction {
+            val existingTask = database.appDatabaseQueries.selectTaskById(id).executeAsOneOrNull()
+            database.appDatabaseQueries.softDeleteTask(
+                deletedAt = now,
+                updatedAt = now,
+                id = id
+            )
+            database.appDatabaseQueries.deleteSubtasksForTask(
+                deletedAt = now,
+                updatedAt = now,
+                taskId = id
+            )
+            database.appDatabaseQueries.deleteAttachmentsForTask(
+                deletedAt = now,
+                updatedAt = now,
+                taskId = id
+            )
+            val recurrenceId = existingTask?.recurrence_id
+            if (recurrenceId != null) {
+                val remaining = database.appDatabaseQueries.countActiveTasksForSeries(recurrenceId).executeAsOne()
+                if (remaining == 0L) {
+                    database.appDatabaseQueries.softDeleteRecurringSeries(
+                        deletedAt = now,
+                        updatedAt = now,
+                        id = recurrenceId
+                    )
+                }
+            }
+        }
     }
 
     fun deleteAllTasks() {

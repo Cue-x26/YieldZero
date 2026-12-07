@@ -50,6 +50,9 @@ class DatabaseService(
     @kotlin.jvm.Volatile
     private var defensiveTablesReady = false
 
+    @kotlin.jvm.Volatile
+    private var initialHabitsSeedChecked = false
+
     val localIdentity: Sync_local_identity
         get() {
             val existing = try {
@@ -757,8 +760,23 @@ class DatabaseService(
         database.transaction {
             when (entityType) {
                 "TASK" -> {
+                    val existingTask = database.appDatabaseQueries.selectTaskById(entityId).executeAsOneOrNull()
                     database.appDatabaseQueries.softDeleteTask(deletedAt = now, updatedAt = now, id = entityId)
                     database.appDatabaseQueries.deleteSubtasksForTask(deletedAt = now, updatedAt = now, taskId = entityId)
+                    database.appDatabaseQueries.deleteAttachmentsForTask(deletedAt = now, updatedAt = now, taskId = entityId)
+                    val recurrenceId = existingTask?.recurrence_id
+                    if (recurrenceId != null) {
+                        val remainingForSeries = database.appDatabaseQueries
+                            .countActiveTasksForSeries(recurrenceId)
+                            .executeAsOne()
+                        if (remainingForSeries == 0L) {
+                            database.appDatabaseQueries.softDeleteRecurringSeries(
+                                deletedAt = now,
+                                updatedAt = now,
+                                id = recurrenceId
+                            )
+                        }
+                    }
                 }
                 "SUBTASK" -> {
                     database.appDatabaseQueries.softDeleteSubtask(deletedAt = now, updatedAt = now, id = entityId)
@@ -1221,6 +1239,9 @@ class DatabaseService(
 
         database.transaction {
             val existing = database.appDatabaseQueries.selectTaskById(task.id).executeAsOneOrNull()
+            if (existing != null && existing.is_deleted == 1L) {
+                return@transaction
+            }
 
             database.appDatabaseQueries.updateTaskFields(
                 title = task.title,
@@ -1352,6 +1373,10 @@ class DatabaseService(
         val nowHlc = hlcClock.now(now)
 
         database.transaction {
+            val existing = database.appDatabaseQueries.selectTaskById(task.id).executeAsOneOrNull()
+            if (existing == null || existing.is_deleted == 1L) {
+                return@transaction
+            }
             if (isCompleted) {
                 val activeSubtasks = database.appDatabaseQueries.selectActiveSubtasksForTask(task.id).executeAsList()
                 for (st in activeSubtasks) {
@@ -1384,8 +1409,9 @@ class DatabaseService(
                     val baseDate = task.deadlineDate ?: todayDateString()
                     val nextDate = RecurrenceEngine.calculateNextOccurrenceDate(baseDate, rule)
                     if (nextDate != null) {
-                        val nextTaskId = "t_rec_${now + 1}"
-                        val seriesId = "series_${now + 1}"
+                        val nextSeq = idSequence.incrementAndGet()
+                        val nextTaskId = "t_rec_${now}_$nextSeq"
+                        val seriesId = "series_${now}_$nextSeq"
                         database.appDatabaseQueries.insertSeries(
                             id = seriesId,
                             title = task.title,
@@ -1480,6 +1506,7 @@ class DatabaseService(
         val nowHlc = hlcClock.now(now)
 
         database.transaction {
+            val existingTask = database.appDatabaseQueries.selectTaskById(taskId).executeAsOneOrNull()
             database.appDatabaseQueries.softDeleteTask(
                 deletedAt = now,
                 updatedAt = now,
@@ -1496,6 +1523,31 @@ class DatabaseService(
                 )
                 recordTombstone("SUBTASK", st.id, nowHlc)
             }
+
+            val attachments = database.appDatabaseQueries.selectActiveAttachmentsForTask(taskId).executeAsList()
+            for (att in attachments) {
+                database.appDatabaseQueries.softDeleteAttachment(
+                    deletedAt = now,
+                    updatedAt = now,
+                    id = att.id
+                )
+                recordTombstone("ATTACHMENT", att.id, nowHlc)
+            }
+
+            val recurrenceId = existingTask?.recurrence_id
+            if (recurrenceId != null) {
+                val remainingForSeries = database.appDatabaseQueries
+                    .countActiveTasksForSeries(recurrenceId)
+                    .executeAsOne()
+                if (remainingForSeries == 0L) {
+                    database.appDatabaseQueries.softDeleteRecurringSeries(
+                        deletedAt = now,
+                        updatedAt = now,
+                        id = recurrenceId
+                    )
+                    recordTombstone("RECURRING_SERIES", recurrenceId, nowHlc)
+                }
+            }
         }
         reloadTasksState()
     }
@@ -1508,7 +1560,37 @@ class DatabaseService(
                 updatedAt = now,
                 id = task.id
             )
+            database.appDatabaseQueries.deleteTombstone("TASK", task.id)
             recordFieldChange("TASK", task.id, "is_deleted", "0", nowHlc)
+
+            for (st in task.subtasks) {
+                database.appDatabaseQueries.restoreSubtask(
+                    updatedAt = now,
+                    id = st.id
+                )
+                database.appDatabaseQueries.deleteTombstone("SUBTASK", st.id)
+                recordFieldChange("SUBTASK", st.id, "task_id", task.id, nowHlc)
+                recordFieldChange("SUBTASK", st.id, "title", st.title, nowHlc)
+                recordFieldChange("SUBTASK", st.id, "is_completed", if (st.isCompleted) "1" else "0", nowHlc)
+            }
+
+            for (att in task.attachments) {
+                database.appDatabaseQueries.restoreAttachment(
+                    updatedAt = now,
+                    id = att.id
+                )
+                database.appDatabaseQueries.deleteTombstone("ATTACHMENT", att.id)
+            }
+
+            val existing = database.appDatabaseQueries.selectTaskById(task.id).executeAsOneOrNull()
+            val recurrenceId = existing?.recurrence_id
+            if (recurrenceId != null) {
+                database.appDatabaseQueries.restoreRecurringSeries(
+                    updatedAt = now,
+                    id = recurrenceId
+                )
+                database.appDatabaseQueries.deleteTombstone("RECURRING_SERIES", recurrenceId)
+            }
         }
         reloadTasksState()
     }
@@ -1783,7 +1865,7 @@ class DatabaseService(
     ): TaskAttachment {
         val now = System.currentTimeMillis()
         val nowHlc = hlcClock.now(now)
-        val attId = "att_${now}"
+        val attId = "att_${now}_${idSequence.incrementAndGet()}"
 
         val calculatedHash = if (bytes != null) {
             saveAttachmentBytes(fileName, bytes)
@@ -1861,12 +1943,82 @@ class DatabaseService(
     }
 
     // -------------------------------------------------------------------------
-    // Seeding (Fresh install: 0 paired devices guaranteed)
+    // Seeding (Fresh install: 0 tasks, 0 paired devices guaranteed)
     // -------------------------------------------------------------------------
 
+    private fun insertHabitsInternal(sampleHabits: List<Habit>, now: Long) {
+        val today = HabitStreakCalculator.parseIsoDate(todayDateString()) ?: run {
+            val localNow = java.time.LocalDate.now()
+            Triple(localNow.year, localNow.monthValue, localNow.dayOfMonth)
+        }
+        val pastDates = (0..13).map { offset ->
+            val d = HabitStreakCalculator.addDays(today.first, today.second, today.third, -offset)
+            HabitStreakCalculator.formatIsoDate(d.first, d.second, d.third)
+        }
+        sampleHabits.forEach { habit ->
+            val mask = habit.scheduledDays.fold(0) { acc, day -> acc or (1 shl (day - 1)) }
+            database.appDatabaseQueries.insertHabit(
+                id = habit.id,
+                title = habit.title,
+                scheduleMask = mask.toLong(),
+                reminderTime = habit.reminderTime,
+                reminderEnabled = if (habit.reminderTime != null) 1L else 0L,
+                createdAt = now,
+                updatedAt = now,
+                isDeleted = 0L,
+                deletedAt = null
+            )
+
+            val datesToSeed = if (habit.isCompletedToday) pastDates else pastDates.drop(1)
+            datesToSeed.take(habit.currentStreak.coerceAtMost(14)).forEach { dateStr ->
+                database.appDatabaseQueries.upsertHabitCompletion(
+                    id = "hc_${habit.id}_$dateStr",
+                    habitId = habit.id,
+                    completionDate = dateStr,
+                    completedAt = now,
+                    createdAt = now,
+                    updatedAt = now,
+                    isDeleted = 0L,
+                    deletedAt = null
+                )
+            }
+        }
+    }
+
+    /**
+     * One-time habit initialization on a brand-new database.
+     * Never creates default/sample tasks and never re-seeds if the user already has
+     * existing or previously deleted records.
+     */
+    fun seedInitialHabitsIfFresh(sampleHabits: List<Habit>) {
+        if (sampleHabits.isEmpty() || initialHabitsSeedChecked) return
+        synchronized(this) {
+            if (initialHabitsSeedChecked) return
+            ensureDefensiveTables()
+            if (getPreference("initial_habits_seeded") == "1") {
+                initialHabitsSeedChecked = true
+                return
+            }
+            val totalTasks = database.appDatabaseQueries.countAllTasks().executeAsOne()
+            val totalHabits = database.appDatabaseQueries.countAllHabits().executeAsOne()
+            if (totalTasks > 0L || totalHabits > 0L) {
+                setPreference("initial_habits_seeded", "1", isSyncable = false)
+                initialHabitsSeedChecked = true
+                return
+            }
+
+            database.transaction {
+                insertHabitsInternal(sampleHabits, System.currentTimeMillis())
+            }
+            setPreference("initial_habits_seeded", "1", isSyncable = false)
+            initialHabitsSeedChecked = true
+            reloadHabitsState()
+        }
+    }
+
     fun seedSampleDataIfEmpty(sampleTasks: List<Task>, sampleHabits: List<Habit>) {
-        val currentCount = database.appDatabaseQueries.countActiveTasks().executeAsOne()
-        if (currentCount == 0L) {
+        val totalTaskCount = database.appDatabaseQueries.countAllTasks().executeAsOne()
+        if (totalTaskCount == 0L) {
             database.transaction {
                 sampleTasks.forEach { task ->
                     database.appDatabaseQueries.insertTask(
@@ -1920,42 +2072,7 @@ class DatabaseService(
                     }
                 }
 
-                val today = HabitStreakCalculator.parseIsoDate(todayDateString()) ?: run {
-                    val now = java.time.LocalDate.now()
-                    Triple(now.year, now.monthValue, now.dayOfMonth)
-                }
-                val pastDates = (0..13).map { offset ->
-                    val d = HabitStreakCalculator.addDays(today.first, today.second, today.third, -offset)
-                    HabitStreakCalculator.formatIsoDate(d.first, d.second, d.third)
-                }
-                sampleHabits.forEach { habit ->
-                    val mask = habit.scheduledDays.fold(0) { acc, day -> acc or (1 shl (day - 1)) }
-                    database.appDatabaseQueries.insertHabit(
-                        id = habit.id,
-                        title = habit.title,
-                        scheduleMask = mask.toLong(),
-                        reminderTime = habit.reminderTime,
-                        reminderEnabled = if (habit.reminderTime != null) 1L else 0L,
-                        createdAt = System.currentTimeMillis(),
-                        updatedAt = System.currentTimeMillis(),
-                        isDeleted = 0L,
-                        deletedAt = null
-                    )
-
-                    val datesToSeed = if (habit.isCompletedToday) pastDates else pastDates.drop(1)
-                    datesToSeed.take(habit.currentStreak.coerceAtMost(14)).forEach { dateStr ->
-                        database.appDatabaseQueries.upsertHabitCompletion(
-                            id = "hc_${habit.id}_$dateStr",
-                            habitId = habit.id,
-                            completionDate = dateStr,
-                            completedAt = System.currentTimeMillis(),
-                            createdAt = System.currentTimeMillis(),
-                            updatedAt = System.currentTimeMillis(),
-                            isDeleted = 0L,
-                            deletedAt = null
-                        )
-                    }
-                }
+                insertHabitsInternal(sampleHabits, System.currentTimeMillis())
             }
             reloadAll()
         }

@@ -46,7 +46,8 @@ fun YieldZeroApp(
     driverFactory: DriverFactory? = null,
     desktopController: DesktopAppController? = null,
     onContentReady: () -> Unit = {},
-    onExit: () -> Unit = {}
+    onExit: () -> Unit = {},
+    databaseService: DatabaseService? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
     val scaffoldState = rememberScaffoldState()
@@ -54,14 +55,16 @@ fun YieldZeroApp(
     // -------------------------------------------------------------------------
     // Persistent SQLite Database Service (offloaded to Dispatchers.IO)
     // -------------------------------------------------------------------------
-    var asyncDbService by remember(driverFactory) { mutableStateOf(DatabaseService.getInstance()) }
-    var asyncSyncCoordinator by remember(driverFactory) { mutableStateOf<SyncCoordinator?>(null) }
+    var asyncDbService by remember(driverFactory, databaseService) {
+        mutableStateOf(databaseService ?: DatabaseService.getInstance())
+    }
+    var asyncSyncCoordinator by remember(driverFactory, databaseService) { mutableStateOf<SyncCoordinator?>(null) }
 
-    LaunchedEffect(driverFactory) {
+    LaunchedEffect(driverFactory, databaseService) {
         if (driverFactory == null) {
             onContentReady()
             val existingDb = asyncDbService
-            if (existingDb != null && asyncSyncCoordinator == null) {
+            if (existingDb != null && databaseService == null && asyncSyncCoordinator == null) {
                 asyncSyncCoordinator = withContext(Dispatchers.IO) {
                     SyncCoordinator.getOrCreate(existingDb)
                 }
@@ -69,9 +72,9 @@ fun YieldZeroApp(
             return@LaunchedEffect
         }
 
-        val resolvedService = asyncDbService ?: withContext(Dispatchers.IO) {
-            val service = DatabaseService.initialize(driverFactory)
-            service.seedSampleDataIfEmpty(SampleData.initialTasks, SampleData.initialHabits)
+        val resolvedService = withContext(Dispatchers.IO) {
+            val service = asyncDbService ?: DatabaseService.initialize(driverFactory)
+            service.seedInitialHabitsIfFresh(SampleData.initialHabits)
             service
         }
         asyncDbService = resolvedService
@@ -110,8 +113,8 @@ fun YieldZeroApp(
 
     val calendarEntries by (dbService?.calendarEntries?.collectAsState() ?: remember { mutableStateOf(emptyMap()) })
 
-    val persistedTasks by (dbService?.tasks?.collectAsState() ?: remember { mutableStateOf(TaskOrdering.sortTasks(SampleData.initialTasks)) })
-    val persistedHabits by (dbService?.habits?.collectAsState() ?: remember { mutableStateOf(SampleData.initialHabits) })
+    val persistedTasks by (dbService?.tasks?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val persistedHabits by (dbService?.habits?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val persistedHabitCompletions by (dbService?.habitCompletions?.collectAsState() ?: remember { mutableStateOf(emptyMap()) })
     val settingsState by (dbService?.settingsState?.collectAsState() ?: FallbackAppSettingsStore.state.collectAsState())
 
@@ -121,30 +124,29 @@ fun YieldZeroApp(
     var currentNavDestination by remember { mutableStateOf(NavDestination.Home) } // Always opens on Home / Matrix
     var currentToolDestination by remember { mutableStateOf<ToolScreenDestination?>(null) }
 
-    // Domain State
-    var tasks by remember { mutableStateOf(TaskOrdering.sortTasks(persistedTasks.ifEmpty { SampleData.initialTasks })) }
-    var habits by remember { mutableStateOf(persistedHabits.ifEmpty { SampleData.initialHabits }) }
+    // Domain State (mirrors persisted SQLite StateFlow directly when dbService is active;
+    // falls back to in-memory lists starting empty only when dbService == null)
+    var inMemoryTasks by remember { mutableStateOf<List<Task>>(emptyList()) }
+    var inMemoryHabits by remember { mutableStateOf<List<com.yieldzero.prototype.model.Habit>>(emptyList()) }
+    var inMemoryTaskSeq by remember { mutableStateOf(0L) }
+    val tasks = if (dbService != null) TaskOrdering.sortTasks(persistedTasks) else inMemoryTasks
+    val habits = if (dbService != null) persistedHabits else inMemoryHabits
     var showCompleted by remember { mutableStateOf(true) }
-
-    LaunchedEffect(persistedTasks) {
-        if (persistedTasks.isNotEmpty()) {
-            tasks = TaskOrdering.sortTasks(persistedTasks)
-        }
-    }
-
-    LaunchedEffect(persistedHabits) {
-        if (persistedHabits.isNotEmpty()) {
-            habits = persistedHabits
-        }
-    }
-
-    val heatmapDays = remember { SampleData.generateHeatmapDays() }
-    val calendarDays = remember(tasks) { SampleData.getNovemberCalendarDays(tasks) }
 
     // Dialog & Sheet States
     var selectedTaskForDetails by remember { mutableStateOf<Task?>(null) }
+    var displayedTaskForDetails by remember { mutableStateOf<Task?>(null) }
+    var taskSheetSessionId by remember { mutableStateOf(0L) }
     var isQuickAddOpen by remember { mutableStateOf(false) }
     var isSettingsOpen by remember { mutableStateOf(false) }
+
+    fun openTaskDetails(task: Task) {
+        if (selectedTaskForDetails == null) {
+            taskSheetSessionId++
+        }
+        displayedTaskForDetails = task
+        selectedTaskForDetails = task
+    }
 
     // Undo Stack State (handles rapid/multi-task deletions without data loss)
     val undoStack = remember { mutableStateListOf<Task>() }
@@ -304,8 +306,8 @@ fun YieldZeroApp(
         if (dbService != null) {
             dbService.toggleTaskComplete(task, newStatus)
         } else {
-            tasks = TaskOrdering.sortTasks(
-                tasks.map {
+            inMemoryTasks = TaskOrdering.sortTasks(
+                inMemoryTasks.map {
                     if (it.id == task.id) {
                         val updatedSubtasks = if (newStatus) {
                             it.subtasks.map { sub -> sub.copy(isCompleted = true, wasCompletedBeforeParent = sub.isCompleted) }
@@ -323,8 +325,8 @@ fun YieldZeroApp(
         if (dbService != null) {
             dbService.updateTask(updated)
         } else {
-            tasks = TaskOrdering.sortTasks(
-                tasks.map {
+            inMemoryTasks = TaskOrdering.sortTasks(
+                inMemoryTasks.map {
                     if (it.id == updated.id) updated else it
                 }
             )
@@ -336,7 +338,7 @@ fun YieldZeroApp(
         if (dbService != null) {
             dbService.deleteTask(task.id)
         } else {
-            tasks = tasks.filter { it.id != task.id }
+            inMemoryTasks = inMemoryTasks.filter { it.id != task.id }
         }
         coroutineScope.launch {
             val titlePreview = if (task.title.length > 24) "${task.title.take(24)}..." else task.title
@@ -351,7 +353,7 @@ fun YieldZeroApp(
                     if (dbService != null) {
                         dbService.restoreTask(restored)
                     } else {
-                        tasks = TaskOrdering.sortTasks(listOf(restored) + tasks.filter { it.id != restored.id })
+                        inMemoryTasks = TaskOrdering.sortTasks(listOf(restored) + inMemoryTasks.filter { it.id != restored.id })
                     }
                 }
             } else {
@@ -364,8 +366,8 @@ fun YieldZeroApp(
         if (dbService != null) {
             dbService.moveQuadrant(task.id, targetQuadrant)
         } else {
-            tasks = TaskOrdering.sortTasks(
-                tasks.map {
+            inMemoryTasks = TaskOrdering.sortTasks(
+                inMemoryTasks.map {
                     if (it.id == task.id) it.copy(quadrant = targetQuadrant) else it
                 }
             )
@@ -377,14 +379,14 @@ fun YieldZeroApp(
             dbService.promoteSubtaskToTask(subtask, targetQuadrant)
         } else {
             val newPromotedTask = Task(
-                id = "t_promoted_${System.currentTimeMillis()}",
+                id = "t_promoted_${currentTimeMillis()}_${++inMemoryTaskSeq}",
                 title = subtask.title,
                 description = "",
                 quadrant = targetQuadrant,
                 isCompleted = false,
-                createdAt = System.currentTimeMillis()
+                createdAt = currentTimeMillis()
             )
-            tasks = TaskOrdering.sortTasks(listOf(newPromotedTask) + tasks)
+            inMemoryTasks = TaskOrdering.sortTasks(listOf(newPromotedTask) + inMemoryTasks)
         }
         coroutineScope.launch {
             scaffoldState.snackbarHostState.showSnackbar("Subtask promoted to Quadrant ${targetQuadrant.roman}")
@@ -395,7 +397,7 @@ fun YieldZeroApp(
         if (dbService != null) {
             dbService.toggleHabitToday(habit)
         } else {
-            habits = habits.map {
+            inMemoryHabits = inMemoryHabits.map {
                 if (it.id == habit.id) {
                     val newStatus = !it.isCompletedToday
                     val newStreak = if (newStatus) it.currentStreak + 1 else maxOf(0, it.currentStreak - 1)
@@ -466,7 +468,7 @@ fun YieldZeroApp(
                             showCompleted = showCompleted,
                             onToggleShowCompleted = { showCompleted = !showCompleted },
                             onToggleTaskComplete = { toggleTaskComplete(it) },
-                            onTaskClick = { selectedTaskForDetails = it },
+                            onTaskClick = { openTaskDetails(it) },
                             onMoveQuadrant = { task, q -> moveQuadrant(task, q) },
                             onOpenQuickAdd = { isQuickAddOpen = true },
                             onOpenSettings = { isSettingsOpen = true }
@@ -483,11 +485,11 @@ fun YieldZeroApp(
                             }
                             ToolScreenDestination.CALENDAR -> {
                                 CalendarScreen(
-                                    calendarDays = calendarDays,
                                     calendarDayEntries = calendarEntries,
                                     tasks = tasks,
                                     onBack = { currentToolDestination = null },
                                     onToggleTaskComplete = { toggleTaskComplete(it) },
+                                    onTaskClick = { openTaskDetails(it) },
                                     onAddTaskForDate = { _ ->
                                         isQuickAddOpen = true
                                     },
@@ -544,19 +546,12 @@ fun YieldZeroApp(
         }
 
         // Modal Task Details Bottom Sheet (Smooth slide-in/slide-out with scrim fade - Phase 9 Motion)
-        var displayedTaskForDetails by remember { mutableStateOf<Task?>(null) }
-        LaunchedEffect(selectedTaskForDetails) {
-            if (selectedTaskForDetails != null) {
-                displayedTaskForDetails = selectedTaskForDetails
-            }
-        }
-
         YieldZeroModalBottomSheet(
             visible = selectedTaskForDetails != null,
             onDismiss = { selectedTaskForDetails = null }
         ) {
             displayedTaskForDetails?.let { task ->
-                key(task.id) {
+                key(task.id, taskSheetSessionId) {
                     Column(
                         modifier = Modifier.yieldZeroModalInsets()
                     ) {
@@ -604,14 +599,14 @@ fun YieldZeroApp(
                             dbService.createTask(title = title, description = desc, quadrant = q)
                         } else {
                             val t = Task(
-                                id = "t_${System.currentTimeMillis()}",
+                                id = "t_${currentTimeMillis()}_${++inMemoryTaskSeq}",
                                 title = title,
                                 description = desc,
                                 quadrant = q,
                                 isCompleted = false,
-                                createdAt = System.currentTimeMillis()
+                                createdAt = currentTimeMillis()
                             )
-                            tasks = TaskOrdering.sortTasks(listOf(t) + tasks)
+                            inMemoryTasks = TaskOrdering.sortTasks(listOf(t) + inMemoryTasks)
                         }
                         isQuickAddOpen = false
                     }
